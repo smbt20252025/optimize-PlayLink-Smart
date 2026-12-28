@@ -1427,8 +1427,8 @@ impl SrtlaConnection {
     /// Reset connection state after the shell replaced this link's socket.
     /// Full reset: clears all state including congestion/bitrate stats. `now`
     /// is the injected clock (was an ambient `now_ms()` read). Socket creation
-    /// and the `mark_reconnect_success`/grace-reset bookkeeping live in the
-    /// shell's `reconnect_uplink`.
+    /// and grace-reset bookkeeping live in the shell's `reconnect_uplink`.
+    /// Retry backoff is retained until the peer confirms registration.
     pub fn reset_for_reconnect(&mut self, now: u64) {
         self.last_received = None;
         self.reset_core_state();
@@ -1439,9 +1439,8 @@ impl SrtlaConnection {
         self.bitrate.reset(now);
         self.delivered_bitrate.reset(now);
 
-        // Reset reconnection tracking
+        // Preserve the failure count until REG3 confirms registration.
         self.reconnection.last_reconnect_attempt_ms = now;
-        self.reconnection.reconnect_failure_count = 0;
     }
 }
 
