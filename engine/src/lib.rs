@@ -3,7 +3,7 @@
 mod abr;
 
 use std::cell::RefCell;
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::{CStr, CString, c_char};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -352,6 +352,10 @@ struct Engine {
     srt_stats: SrtTransportStats,
     last_abr_decision: AbrDecision,
     runner: Option<EmbeddedSender>,
+    // The user's use/don't-use choice for every adapter seen so far. Windows
+    // drops an unplugged adapter from the list, so `config.links` alone would
+    // forget it and bring it back disabled.
+    remembered_links: HashMap<u64, bool>,
 }
 
 impl Engine {
@@ -695,6 +699,7 @@ pub extern "C" fn srtla_engine_create(config_json: *const c_char) -> *mut SrtlaE
         srt_stats: SrtTransportStats::default(),
         last_abr_decision: AbrDecision::default(),
         runner: None,
+        remembered_links: HashMap::new(),
     });
     Box::into_raw(Box::new(SrtlaEngineHandle {
         engine: Box::into_raw(Box::new(Mutex::new(*engine))),
@@ -979,14 +984,21 @@ pub extern "C" fn srtla_engine_update_adapters(
         engine.last_error = CString::new("invalid adapter JSON").expect("literal CString");
         return -2;
     };
+    let current: Vec<(u64, bool)> = engine
+        .config
+        .links
+        .iter()
+        .map(|link| (link.id, link.enabled))
+        .collect();
+    engine.remembered_links.extend(current);
     for link in &mut links {
-        if let Some(old) = engine.config.links.iter().find(|old| old.id == link.id) {
-            link.enabled = old.enabled;
-        } else {
-            // New interfaces are opt-in so a hot-plug event cannot silently
-            // increase the aggregate bitrate or expose a metered link.
-            link.enabled = false;
-        }
+        // Never-seen interfaces are opt-in so a hot-plug event cannot silently
+        // increase the aggregate bitrate or expose a metered link.
+        link.enabled = engine
+            .remembered_links
+            .get(&link.id)
+            .copied()
+            .unwrap_or(false);
     }
     engine.config.links = links;
     if engine.running
@@ -1364,6 +1376,19 @@ mod tests {
             needed
         );
         assert_eq!(out[needed - 1], 0);
+        srtla_engine_destroy(handle);
+    }
+
+    #[test]
+    fn replugged_adapter_keeps_the_users_choice() {
+        let config = CString::new(r#"{"links":[{"id":1,"label":"a","enabled":true}]}"#).unwrap();
+        let handle = srtla_engine_create(config.as_ptr());
+        assert!(!handle.is_null());
+        let unplugged = CString::new("[]").unwrap();
+        assert_eq!(srtla_engine_update_adapters(handle, unplugged.as_ptr()), 0);
+        let replugged = CString::new(r#"[{"id":1,"label":"a"}]"#).unwrap();
+        assert_eq!(srtla_engine_update_adapters(handle, replugged.as_ptr()), 0);
+        assert!(with_engine(handle).unwrap().config.links[0].enabled);
         srtla_engine_destroy(handle);
     }
 
