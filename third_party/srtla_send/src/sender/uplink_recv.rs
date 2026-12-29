@@ -116,6 +116,16 @@ pub async fn process_uplink_packet(
                 .forward_to_client
                 .push(SmallVec::from_slice_copy(data));
         } else if pt == SRTLA_TYPE_KEEPALIVE {
+            // A latched (stalled) link must show an uninterrupted run of proof
+            // to rejoin. RTT is only sampled every ~4s, too sparse for that, so
+            // count every recent echo (~1s cadence) while latched. Engaging the
+            // latch is unaffected: healthy links still use the sampled proof.
+            if conn.stall_latched()
+                && extract_keepalive_timestamp(data)
+                    .is_some_and(|ts| now.saturating_sub(ts) <= 10_000)
+            {
+                conn.last_ack_or_rtt_sample_ms = now;
+            }
             if conn
                 .rtt
                 .handle_keepalive_response(data, &conn.label, now)
