@@ -326,15 +326,9 @@ async fn run_embedded(
             Some((_, packet)) = instant_rx.recv() => {
                 match output_tx.try_send(packet.to_vec()) {
                     Ok(()) => {}
-                    Err(mpsc::error::TrySendError::Full(_)) => {
-                        if let Ok(mut out) = stats.lock() {
-                            *out = serde_json::json!({
-                                "state": "Error",
-                                "error": "embedded output queue backpressure"
-                            }).to_string();
-                        }
-                        break;
-                    }
+                    // SRT feedback is loss-tolerant: drop one packet on a
+                    // burst rather than tear down the whole bonded sender.
+                    Err(mpsc::error::TrySendError::Full(_)) => {}
                     Err(mpsc::error::TrySendError::Closed(_)) => break,
                 }
             }
