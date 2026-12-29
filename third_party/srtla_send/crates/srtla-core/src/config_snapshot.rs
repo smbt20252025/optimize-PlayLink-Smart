@@ -39,13 +39,17 @@ pub const STALL_STALE_FLOOR_MS: u64 = 1000;
 /// cannot flap back in and re-glitch the stream.
 pub const STALL_REJOIN_DWELL_MULT: u64 = 2;
 
+/// Minimum freshness window (ms) for delivery proof while a link is waiting to
+/// rejoin. Must exceed the keepalive cadence (1 s ticks, so up to ~2 s between
+/// echoes), otherwise the rejoin dwell restarts between two healthy echoes.
+pub const STALL_REJOIN_PROOF_MIN_MS: u64 = 2500;
+
 /// Ceiling on the rejoin-dwell backoff multiplier (see
 /// [`crate::connection::stall_rejoin_backoff_next`]). At the floor staleness
-/// window this caps the wait between retries at ~32s: long enough that a
-/// chronically failing link stops costing the stream a transition every few
-/// seconds, short enough that a link recovering after a long outage is still
-/// picked back up within a shot.
-pub const STALL_REJOIN_BACKOFF_MAX: u32 = 16;
+/// window this caps the wait between retries at ~8s (~24s on a high-RTT link):
+/// a chronically failing link is retried less often, while a recovered one is
+/// picked back up quickly.
+pub const STALL_REJOIN_BACKOFF_MAX: u32 = 4;
 
 /// How long a rejoin must last, as a multiple of the effective staleness
 /// window, to count as having held. Matches the base rejoin dwell
