@@ -940,7 +940,8 @@ impl SrtlaConnection {
         // Both conditions restart the dwell, so a link only rejoins on a run of
         // proof that a packet of real payload could have ridden.
         let proof_fresh = self.last_ack_or_rtt_sample_ms != 0
-            && now_ms.saturating_sub(self.last_ack_or_rtt_sample_ms) < stale_ms
+            && now_ms.saturating_sub(self.last_ack_or_rtt_sample_ms)
+                < stale_ms.max(crate::config_snapshot::STALL_REJOIN_PROOF_MIN_MS)
             && delivery_proof_is_timely(self.get_smooth_rtt_ms(), self.delay_budget_ms);
         if !proof_fresh {
             self.stall_recovery_since_ms = 0;
@@ -1427,8 +1428,8 @@ impl SrtlaConnection {
     /// Reset connection state after the shell replaced this link's socket.
     /// Full reset: clears all state including congestion/bitrate stats. `now`
     /// is the injected clock (was an ambient `now_ms()` read). Socket creation
-    /// and grace-reset bookkeeping live in the shell's `reconnect_uplink`.
-    /// Retry backoff is retained until the peer confirms registration.
+    /// and the `mark_reconnect_success`/grace-reset bookkeeping live in the
+    /// shell's `reconnect_uplink`.
     pub fn reset_for_reconnect(&mut self, now: u64) {
         self.last_received = None;
         self.reset_core_state();
@@ -1439,8 +1440,9 @@ impl SrtlaConnection {
         self.bitrate.reset(now);
         self.delivered_bitrate.reset(now);
 
-        // Preserve the failure count until REG3 confirms registration.
+        // Reset reconnection tracking
         self.reconnection.last_reconnect_attempt_ms = now;
+        self.reconnection.reconnect_failure_count = 0;
     }
 }
 
