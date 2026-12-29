@@ -1937,6 +1937,24 @@ void SrtlaDock::refreshStatus()
 		return;
 	const auto root = document.object();
 	const auto links = root.value(QStringLiteral("links")).toArray();
+	// Diagnostics: write the links to the OBS log whenever one of them changes.
+	{
+		static QString lastSummary;
+		QString summary;
+		for (const auto &value : links) {
+			const auto link = value.toObject();
+			summary += QStringLiteral("[%1 | enabled=%2 | connected=%3 | state=%4 | reason=%5] ")
+					   .arg(link.value(QStringLiteral("label")).toString(),
+						QString::number(link.value(QStringLiteral("admin_enabled")).toBool()),
+						QString::number(link.value(QStringLiteral("connected")).toBool()),
+						link.value(QStringLiteral("state")).toString(),
+						link.value(QStringLiteral("exclusion_reason")).toString());
+		}
+		if (summary != lastSummary) {
+			lastSummary = summary;
+			blog(LOG_INFO, "[PlayLink-Smart] links: %s", summary.toUtf8().constData());
+		}
+	}
 	int active = 0;
 	quint64 ccTarget = 0;
 	quint64 offered = 0;
