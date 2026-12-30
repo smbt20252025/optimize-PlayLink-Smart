@@ -41,6 +41,23 @@ use crate::stats::SharedStats;
 const INPUT_CAPACITY: usize = 1024;
 const OUTPUT_CAPACITY: usize = 256;
 
+/// Diagnostics: write the sender's own events (reconnects, REG2/REG3, socket
+/// errors) to `playlink-sender.log` in the temp folder. The embedded sender has
+/// no console, so these messages are otherwise discarded.
+fn init_diagnostic_log() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let path = std::env::temp_dir().join("playlink-sender.log");
+        if let Ok(file) = std::fs::File::create(path) {
+            let _ = tracing_subscriber::fmt()
+                .with_ansi(false)
+                .with_max_level(tracing::Level::INFO)
+                .with_writer(std::sync::Mutex::new(file))
+                .try_init();
+        }
+    });
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct EmbeddedLink {
     pub id: u64,
@@ -142,6 +159,7 @@ pub struct EmbeddedSender {
 
 impl EmbeddedSender {
     pub fn start(config: EmbeddedSenderConfig) -> Self {
+        init_diagnostic_log();
         let (input, input_rx) = mpsc::channel(INPUT_CAPACITY);
         let (output_tx, output_rx) = mpsc::channel(OUTPUT_CAPACITY);
         let (control, control_rx) = mpsc::channel(32);
@@ -326,9 +344,15 @@ async fn run_embedded(
             Some((_, packet)) = instant_rx.recv() => {
                 match output_tx.try_send(packet.to_vec()) {
                     Ok(()) => {}
-                    // SRT feedback is loss-tolerant: drop one packet on a
-                    // burst rather than tear down the whole bonded sender.
-                    Err(mpsc::error::TrySendError::Full(_)) => {}
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        if let Ok(mut out) = stats.lock() {
+                            *out = serde_json::json!({
+                                "state": "Error",
+                                "error": "embedded output queue backpressure"
+                            }).to_string();
+                        }
+                        break;
+                    }
                     Err(mpsc::error::TrySendError::Closed(_)) => break,
                 }
             }
