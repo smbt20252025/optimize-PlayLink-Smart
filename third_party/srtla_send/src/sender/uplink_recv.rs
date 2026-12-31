@@ -29,6 +29,16 @@ pub async fn process_uplink_packet(
     let now = srtla_core::utils::now_ms();
     let pt = get_packet_type(data);
     if let Some(pt) = pt {
+        // Diagnostics: shows whether the receiver answers a link that is
+        // trying to reconnect, including replies that are later ignored.
+        if !conn.connected {
+            tracing::info!(
+                "{}: received type {:#06x} ({} bytes) while not connected",
+                conn.label,
+                pt,
+                data.len()
+            );
+        }
         if let Some(event) = reg.process_registration_packet(conn_idx, data, now) {
             match event {
                 RegistrationEvent::RegNgp => {
@@ -116,16 +126,6 @@ pub async fn process_uplink_packet(
                 .forward_to_client
                 .push(SmallVec::from_slice_copy(data));
         } else if pt == SRTLA_TYPE_KEEPALIVE {
-            // A latched (stalled) link must show an uninterrupted run of proof
-            // to rejoin. RTT is only sampled every ~4s, too sparse for that, so
-            // count every recent echo (~1s cadence) while latched. Engaging the
-            // latch is unaffected: healthy links still use the sampled proof.
-            if conn.stall_latched()
-                && extract_keepalive_timestamp(data)
-                    .is_some_and(|ts| now.saturating_sub(ts) <= 10_000)
-            {
-                conn.last_ack_or_rtt_sample_ms = now;
-            }
             if conn
                 .rtt
                 .handle_keepalive_response(data, &conn.label, now)
