@@ -51,7 +51,8 @@ jobs:
       - name: Test vendored sender
         run: cargo test --manifest-path third_party/srtla_send/Cargo.toml --workspace
 
-  native-plugin:
+  # Windows builds are a separate job so the installer does not wait for Linux/macOS.
+  windows-plugin:
     name: OBS ${{ matrix.obs }} plugin (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -64,30 +65,6 @@ jobs:
             platform: windows
             arch: x86_64
             artifact: payload-obs32-windows-x64
-          - name: Linux x86_64
-            obs: "32"
-            os: ubuntu-24.04
-            platform: linux
-            arch: x86_64
-            artifact: PlayLink-Smart-obs32-linux-x86_64
-          - name: Linux arm64
-            obs: "32"
-            os: ubuntu-26.04-arm
-            platform: linux
-            arch: arm64
-            artifact: PlayLink-Smart-obs32-linux-arm64
-          - name: macOS x86_64
-            obs: "32"
-            os: macos-15-intel
-            platform: macos
-            arch: x86_64
-            artifact: PlayLink-Smart-obs32-macos-x86_64
-          - name: macOS arm64
-            obs: "32"
-            os: macos-15
-            platform: macos
-            arch: arm64
-            artifact: PlayLink-Smart-obs32-macos-arm64
           # OBS 33 builds Windows binaries with Visual Studio 2026 / SDK 26100
           # (windows-2025 ships VS 2026) and dropped Ubuntu 24.04 support.
           - name: Windows x64
@@ -96,31 +73,7 @@ jobs:
             platform: windows
             arch: x86_64
             artifact: payload-obs33-windows-x64
-          - name: Linux x86_64
-            obs: "33"
-            os: ubuntu-26.04
-            platform: linux
-            arch: x86_64
-            artifact: PlayLink-Smart-obs33-linux-x86_64
-          - name: Linux arm64
-            obs: "33"
-            os: ubuntu-26.04-arm
-            platform: linux
-            arch: arm64
-            artifact: PlayLink-Smart-obs33-linux-arm64
-          - name: macOS x86_64
-            obs: "33"
-            os: macos-15-intel
-            platform: macos
-            arch: x86_64
-            artifact: PlayLink-Smart-obs33-macos-x86_64
-          - name: macOS arm64
-            obs: "33"
-            os: macos-15
-            platform: macos
-            arch: arm64
-            artifact: PlayLink-Smart-obs33-macos-arm64
-    steps:
+    steps: &plugin-steps
       - uses: actions/checkout@v7
         with:
           submodules: recursive
@@ -468,12 +421,67 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  native-plugin:
+    name: OBS ${{ matrix.obs }} plugin (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux x86_64
+            obs: "32"
+            os: ubuntu-24.04
+            platform: linux
+            arch: x86_64
+            artifact: PlayLink-Smart-obs32-linux-x86_64
+          - name: Linux arm64
+            obs: "32"
+            os: ubuntu-26.04-arm
+            platform: linux
+            arch: arm64
+            artifact: PlayLink-Smart-obs32-linux-arm64
+          - name: macOS x86_64
+            obs: "32"
+            os: macos-15-intel
+            platform: macos
+            arch: x86_64
+            artifact: PlayLink-Smart-obs32-macos-x86_64
+          - name: macOS arm64
+            obs: "32"
+            os: macos-15
+            platform: macos
+            arch: arm64
+            artifact: PlayLink-Smart-obs32-macos-arm64
+          - name: Linux x86_64
+            obs: "33"
+            os: ubuntu-26.04
+            platform: linux
+            arch: x86_64
+            artifact: PlayLink-Smart-obs33-linux-x86_64
+          - name: Linux arm64
+            obs: "33"
+            os: ubuntu-26.04-arm
+            platform: linux
+            arch: arm64
+            artifact: PlayLink-Smart-obs33-linux-arm64
+          - name: macOS x86_64
+            obs: "33"
+            os: macos-15-intel
+            platform: macos
+            arch: x86_64
+            artifact: PlayLink-Smart-obs33-macos-x86_64
+          - name: macOS arm64
+            obs: "33"
+            os: macos-15
+            platform: macos
+            arch: arm64
+            artifact: PlayLink-Smart-obs33-macos-arm64
+    steps: *plugin-steps
+
   windows-installer:
     name: Windows installer (.exe)
-    needs: native-plugin
-    # Build the installer even when other native-plugin matrix jobs (e.g. macOS) fail;
-    # the payload step below still fails if the Windows packages are missing.
-    if: ${{ !cancelled() }}
+    # Starts as soon as both Windows builds (OBS 32 and 33) succeed.
+    needs: windows-plugin
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -529,6 +537,7 @@ jobs:
     if: github.ref_type == 'tag'
     needs:
       - rust
+      - windows-plugin
       - native-plugin
       - windows-installer
     runs-on: ubuntu-latest
