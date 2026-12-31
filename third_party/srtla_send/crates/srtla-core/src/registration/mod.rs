@@ -45,6 +45,11 @@ pub struct SrtlaRegistrationManager {
     pub srtla_id: [u8; SRTLA_ID_LEN],
     pending_reg2_idx: Option<usize>,
     pub(crate) pending_timeout_at_ms: u64,
+    /// While `now` is below this, a REG2 reply has given us the group id and we
+    /// are still waiting for REG3. A REG_NGP arriving then (typically a slow
+    /// uplink's late probe reply) must not trigger a second REG1: its REG2
+    /// would overwrite the id of the group the uplinks are joining.
+    id_pending_reg3_until_ms: u64,
     pub(crate) active_connections: usize,
     pub has_connected: bool,
     broadcast_reg2_pending: bool,
@@ -84,6 +89,7 @@ impl SrtlaRegistrationManager {
             srtla_id: id,
             pending_reg2_idx: None,
             pending_timeout_at_ms: 0,
+            id_pending_reg3_until_ms: 0,
             active_connections: 0,
             has_connected: false,
             broadcast_reg2_pending: false,
@@ -125,6 +131,7 @@ impl SrtlaRegistrationManager {
         rand::rng().fill_bytes(&mut self.srtla_id[SRTLA_ID_LEN / 2..]);
         self.pending_reg2_idx = None;
         self.pending_timeout_at_ms = 0;
+        self.id_pending_reg3_until_ms = 0;
         self.active_connections = 0;
         self.broadcast_reg2_pending = false;
         self.reg1_target_idx = None;
@@ -301,7 +308,10 @@ impl SrtlaRegistrationManager {
             return;
         }
 
-        if self.active_connections == 0 && self.pending_reg2_idx.is_none() {
+        if self.active_connections == 0
+            && self.pending_reg2_idx.is_none()
+            && now_ms >= self.id_pending_reg3_until_ms
+        {
             debug!("REG_NGP from uplink #{} accepted as REG1 target", conn_idx);
             self.reg1_target_idx = Some(conn_idx);
             self.reg1_next_send_at_ms = now_ms;
@@ -327,6 +337,7 @@ impl SrtlaRegistrationManager {
             self.pending_reg2_idx = None;
             self.pending_timeout_at_ms = now_ms + REG3_TIMEOUT * 1000;
             self.broadcast_reg2_pending = true;
+            self.id_pending_reg3_until_ms = self.pending_timeout_at_ms;
             // stop sending REG1 until next REG_NGP
             self.reg1_target_idx = None;
             self.reg1_next_send_at_ms = 0;
@@ -389,6 +400,7 @@ impl SrtlaRegistrationManager {
         } else {
             debug!("REG_ERR for uplink #{} while awaiting REG3", conn_idx);
         }
+        self.id_pending_reg3_until_ms = 0;
         // An awaiting-REG3 REG_ERR revokes only its own grant.
         self.revoke_reg3_grant(conn_idx);
 
@@ -445,6 +457,11 @@ impl SrtlaRegistrationManager {
             } else {
                 info!("connection(s) lost - active connections: {}", new_count);
             }
+        }
+
+        // Once a link is registered, `active_connections` guards the id itself.
+        if new_count > 0 {
+            self.id_pending_reg3_until_ms = 0;
         }
 
         // Reset and recalculate - this is the authoritative count
@@ -560,5 +577,29 @@ impl SrtlaRegistrationManager {
     /// want to start from "a REG2 is in flight on this uplink".
     pub fn arm_reg3_gate(&mut self, conn_idx: usize) {
         self.arm_reg3_grant(conn_idx);
+    }
+}
+
+#[cfg(test)]
+mod late_ngp_tests {
+    use super::*;
+
+    #[test]
+    fn late_ngp_does_not_start_a_second_group() {
+        let mut reg = SrtlaRegistrationManager::new();
+        reg.build_reg1_for(1, 1_000);
+        let mut reg2 = [0u8; SRTLA_TYPE_REG2_LEN];
+        reg2[..2].copy_from_slice(&SRTLA_TYPE_REG2.to_be_bytes());
+        reg2[2..].copy_from_slice(&reg.srtla_id);
+        reg.process_registration_packet(1, &reg2, 1_200);
+
+        let ngp = SRTLA_TYPE_REG_NGP.to_be_bytes();
+        reg.process_registration_packet(0, &ngp, 1_280);
+        assert!(reg.reg1_if_ngp_immediate(0, 1_280).is_none());
+
+        // If REG3 never arrives, registration may start over.
+        let later = 1_200 + REG3_TIMEOUT * 1000;
+        reg.process_registration_packet(0, &ngp, later);
+        assert!(reg.reg1_if_ngp_immediate(0, later).is_some());
     }
 }
